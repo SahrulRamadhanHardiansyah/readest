@@ -1,5 +1,6 @@
 import type { LanguageModel } from 'ai';
 import { getAIFetch } from '@/services/ai/utils/httpFetch';
+import { withNormalizedResponses } from '@/services/ai/utils/normalizeOpenAIResponse';
 import { getPromptTemplate } from '@/store/customTranslatorStore';
 import { md5Fingerprint } from '@/utils/md5';
 import type { CustomTranslator } from '@/types/translation';
@@ -82,8 +83,15 @@ const createChatModel = async (
     name: 'custom',
     baseURL: (config.baseUrl ?? '').replace(/\/+$/, ''),
     apiKey: config.apiKey || undefined,
-    fetch: getAIFetch(),
-    transformRequestBody: (body: Record<string, unknown>) => ({ ...body, ...fields }),
+    // Gateways that stream by default answer a plain request with an SSE body,
+    // which the SDK rejects as "Invalid JSON response". Force the flag and
+    // repair the body when a gateway ignores it anyway.
+    fetch: withNormalizedResponses(getAIFetch(), config.model ?? ''),
+    transformRequestBody: (body: Record<string, unknown>) => ({
+      stream: body['stream'] ?? false,
+      ...body,
+      ...fields,
+    }),
   }).chatModel(config.model ?? '');
 };
 

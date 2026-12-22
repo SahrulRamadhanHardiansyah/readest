@@ -4,6 +4,7 @@ import type { AIProvider, AISettings, AIProviderName } from '../types';
 import { aiLogger } from '../logger';
 import { AI_TIMEOUTS } from '../utils/retry';
 import { getAIFetch } from '../utils/httpFetch';
+import { bodySnippet, withNormalizedResponses } from '../utils/normalizeOpenAIResponse';
 
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 const DEFAULT_MODEL = 'openai/gpt-4o-mini';
@@ -54,8 +55,9 @@ export class OpenRouterProvider implements AIProvider {
       },
       // Route chat completions / embeddings through our environment-aware
       // fetch so streaming responses bypass the renderer's CORS sandbox
-      // when running inside Tauri.
-      fetch: this.httpFetch,
+      // when running inside Tauri, repairing bodies from gateways that answer
+      // a plain request with an event stream.
+      fetch: withNormalizedResponses(this.httpFetch, settings.openrouterModel || DEFAULT_MODEL),
     });
     aiLogger.provider.init('openrouter', settings.openrouterModel || DEFAULT_MODEL);
   }
@@ -133,8 +135,16 @@ export async function fetchOpenRouterModels(
     signal,
   });
   if (!response.ok) {
-    throw new Error(`Failed to fetch models: ${response.status}`);
+    throw new Error(`Failed to fetch models: ${response.status} ${bodySnippet(await response.text())}`);
   }
-  const json = (await response.json()) as { data?: OpenRouterModelInfo[] };
-  return Array.isArray(json.data) ? json.data : [];
+  const text = await response.text();
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new Error(`Failed to fetch models: ${response.status} ${bodySnippet(text)}`);
+  }
+  // Both shapes are in the wild: a bare array, and the OpenAI `{ data: [...] }`.
+  const list = Array.isArray(payload) ? payload : (payload as { data?: unknown }).data;
+  return Array.isArray(list) ? (list as OpenRouterModelInfo[]) : [];
 }
